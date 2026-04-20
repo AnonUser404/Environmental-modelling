@@ -1,0 +1,893 @@
+# Begin Hector: ensemble, calibration, uncertainty analysis and plotting
+
+rm(list = ls())
+graphics.off()
+
+setwd("D:/Environmentalmodelling/R files")
+cat("Starting Hector up\n")
+cat("Set the working directory to:", getwd(), "\n\n")
+
+options(repr.plot.width = 10, repr.plot.height = 7)
+packageVersion("hector")
+
+# packages
+pkgs <- c("hector", "ggplot2", "zoo", "tidyr", "dplyr")
+missing_pkgs <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
+
+if (length(missing_pkgs) > 0) {
+  stop(
+    "Missing packages: ",
+    paste(missing_pkgs, collapse = ", "),
+    ". Install these prior to beginning of the script."
+  )
+}
+
+suppressPackageStartupMessages({
+  library(hector)
+  library(ggplot2)
+  library(zoo)
+  library(tidyr)
+  library(dplyr)
+})
+
+cat("What is this version of Hector?:", as.character(packageVersion("hector")), "\n")
+cat("what is this version of GGplot2?:", as.character(packageVersion("ggplot2")), "\n\n")
+
+# Begin the actual coding of the model and the direct settings which are required for it to function
+
+
+
+#Read the CSV file and the results
+csv_file <- "HECTOR.csv"
+results_dir <- "hector_saved_results"
+if (!dir.exists(results_dir)) dir.create(results_dir)
+
+rerun_calibration <- TRUE
+rerun_projections <- TRUE
+
+#Years which are selected for the calibration
+years_calib <- 1959:2005
+years_full  <- 1959:2100
+
+#Final years finished for the calibration of the CO2 and the temperature
+calib_year_temp <- 2005
+calib_year_co2  <- 2005
+
+#Range selected for temperature and the error
+target_temp <- 0.51420336
+temp_margin <- 0.05
+
+#Range selected for the CO2 and the error
+target_co2 <- 356.703703703704
+co2_margin <- 0.02
+
+#Define the name of each of the SSPs and define their colours
+ssp_names <- c("SSP 1-1.9", "SSP 2-4.5", "SSP 5-8.5")
+
+ssp_palette <- c(
+  "SSP 1-1.9" = "darkblue",
+  "SSP 2-4.5" = "goldenrod",
+  "SSP 5-8.5" = "firebrick"
+)
+
+#Provide the parameters for the investigation that you will be investigating (ALL)
+analysis_params <- c(
+  "CO2 fertilisation",
+  "Equilibrium Climate sensitivity",
+  "Temperature sensitivity",
+  "Aerosol forcing scaling factor",
+  "Ocean heat diffusivity",
+  "Volcanic forcing scaling factor"
+)
+
+#Fetch the SSPs files from within the hector model
+ssp_files <- c(
+  "SSP 1-1.9" = system.file("input/hector_ssp119.ini", package = "hector"),
+  "SSP 2-4.5" = system.file("input/hector_ssp245.ini", package = "hector"),
+  "SSP 5-8.5" = system.file("input/hector_ssp585.ini", package = "hector")
+)
+
+#Remove files if they do not conform
+bad_files <- names(ssp_files)[ssp_files == "" | !file.exists(ssp_files)]
+if (length(bad_files) > 0) {
+  stop("Missing Hector SSP ini files: ", paste(bad_files, collapse = ", "))
+}
+
+#Select the data that you would like to put into the model
+if (!file.exists(csv_file)) {
+  stop(
+    "Input file not found: ", csv_file, "\n",
+    "Current working directory is: ", getwd(), "\n",
+    "Ensure the Latin Hypercube CSV is located in this directory."
+  )
+}
+
+#Read the csv for Hector that you have created for the (LHS)
+hector_data <- read.csv(csv_file, stringsAsFactors = FALSE, check.names = FALSE)
+names(hector_data) <- gsub("_", " ", names(hector_data))
+hector_data$Run_ID <- seq_len(nrow(hector_data))
+
+
+#Parameters
+required_cols <- c(
+  "CO2 fertilisation",
+  "Equilibrium Climate sensitivity",
+  "Temperature sensitivity",
+  "Aerosol forcing scaling factor",
+  "Ocean heat diffusivity",
+  "Volcanic forcing scaling factor"
+)
+
+missing_cols <- required_cols[!required_cols %in% names(hector_data)]
+if (length(missing_cols) > 0) {
+  stop("Missing required parameters in CSV: ", paste(missing_cols, collapse = ", "))
+}
+
+#Upload the temperature data from the MetOffice and HadCRUT5 inside of Hector
+observed_temp <- data.frame(
+  Year = 1959:2026,
+  Obs_Anomaly = c(
+    -0.046526894, -0.11337057, -0.014400931, -0.05883604, -0.031402845,
+    -0.30211917, -0.2022982, -0.14536367, -0.11570757, -0.16396339,
+    -0.027795328, -0.0840156, -0.20408149, -0.09017859, 0.05247674,
+    -0.16868283, -0.105973646, -0.21080548, 0.105095536, 0.005504774,
+    0.0881039, 0.1915224, 0.24696657, 0.030967088, 0.22084606,
+    0.04603783, 0.045988217, 0.09232101, 0.23820166, 0.27761188,
+    0.17489623, 0.35504323, 0.3338096, 0.12002608, 0.16109136,
+    0.22744027, 0.37113267, 0.2708395, 0.41507134, 0.571961,
+    0.3180378, 0.32550883, 0.48345044, 0.5371589, 0.5382795,
+    0.46242514, 0.60230726, 0.5663244, 0.5855141, 0.45918968,
+    0.59000766, 0.67364746, 0.53261703, 0.5715117, 0.6186433,
+    0.6678591, 0.8179505, 0.92481923, 0.8364568, 0.75319856,
+    0.8873432, 0.91624385, 0.7673127, 0.80184335, 1.1098045,
+    1.1694856, 1.0498022, 0.99990848
+  )
+)
+
+#Upload the Mauna Loa data from 1959-2025 for the CO2 concentrations globally
+observed_co2 <- data.frame(
+  Year = 1959:2025,
+  Obs_CO2 = c(
+    315.98, 316.91, 317.64, 318.45, 318.99,
+    319.62, 320.04, 321.37, 322.18, 323.05,
+    324.62, 325.68, 326.32, 327.46, 329.68,
+    330.19, 331.13, 332.03, 333.84, 335.41,
+    336.84, 338.76, 340.12, 341.48, 343.15,
+    344.87, 346.35, 347.61, 349.31, 351.69,
+    353.20, 354.45, 355.70, 356.54, 357.21,
+    358.96, 360.97, 362.74, 363.88, 366.84,
+    368.54, 369.71, 371.32, 373.45, 375.98,
+    377.70, 379.98, 382.09, 384.02, 385.83,
+    387.64, 390.10, 391.85, 394.06, 396.74,
+    398.81, 401.01, 404.41, 406.76, 408.72,
+    411.65, 414.21, 416.41, 418.53, 421.08,
+    424.61, 427.35
+  )
+)
+
+#Adjust the appearence of the figures
+theme_main <- theme_bw() +
+  theme(
+    panel.grid.major = element_line(color = "grey75", linewidth = 0.5),
+    panel.grid.minor = element_line(color = "grey88", linewidth = 0.35),
+    text = element_text(family = "Arial", color = "black", face = "bold"),
+    plot.title = element_text(color = "black", face = "bold", size = 22),
+    plot.subtitle = element_text(color = "black", face = "bold", size = 18),
+    axis.title = element_text(color = "black", face = "bold", size = 22),
+    axis.text = element_text(color = "black", face = "bold", size = 20),
+    legend.title = element_text(color = "black", face = "bold", size = 20),
+    legend.text = element_text(color = "black", face = "bold", size = 18),
+    strip.text = element_text(color = "black", face = "bold", size = 18)
+  )
+
+theme_uncal <- theme_bw() +
+  theme(
+    panel.background = element_rect(fill = "grey85", color = NA),
+    plot.background = element_rect(fill = "white", color = NA),
+    legend.background = element_rect(fill = "white", color = NA),
+    legend.box.background = element_rect(fill = "white", color = NA),
+    panel.grid.major = element_line(color = "white", linewidth = 0.8),
+    panel.grid.minor = element_line(color = "white", linewidth = 0.5),
+    text = element_text(family = "Arial", color = "black", face = "bold"),
+    plot.title = element_text(color = "black", face = "bold", size = 22),
+    plot.subtitle = element_text(color = "black", face = "bold", size = 18),
+    axis.title = element_text(color = "black", face = "bold", size = 22),
+    axis.text = element_text(color = "black", face = "bold", size = 20),
+    legend.title = element_text(color = "black", face = "bold", size = 20),
+    legend.text = element_text(color = "black", face = "bold", size = 18),
+    strip.text = element_text(color = "black", face = "bold", size = 18)
+  )
+
+#Check if the model runs are close enough to their projected targets for their reuse
+
+pass_fail <- function(x, target, margin) {
+  lower <- target * (1 - margin)
+  upper <- target * (1 + margin)
+  ifelse(x >= lower & x <= upper, "PASS", "FAIL")
+}
+
+run_hector_one <- function(ini_path, param_row, years_vector) {
+  core <- newcore(ini_path, suppresslogging = TRUE)
+  
+  on.exit({
+    try(shutdown(core), silent = TRUE)
+  }, add = TRUE)
+  
+  setvar(core, NA, ECS(), param_row[["Equilibrium Climate sensitivity"]], getunits(ECS()))
+  setvar(core, NA, DIFFUSIVITY(), param_row[["Ocean heat diffusivity"]], getunits(DIFFUSIVITY()))
+  setvar(core, NA, AERO_SCALE(), param_row[["Aerosol forcing scaling factor"]], getunits(AERO_SCALE()))
+  setvar(core, NA, VOLCANIC_SCALE(), param_row[["Volcanic forcing scaling factor"]], getunits(VOLCANIC_SCALE()))
+  setvar(core, NA, BETA(), param_row[["CO2 fertilisation"]], getunits(BETA()))
+  
+  run(core)
+  
+  temp_ts <- fetchvars(core, years_vector, GLOBAL_TAS())
+  co2_ts  <- fetchvars(core, years_vector, CONCENTRATIONS_CO2())
+  
+  list(
+    temp = data.frame(Year = temp_ts$year, Temp = temp_ts$value),
+    co2  = data.frame(Year = co2_ts$year, CO2 = co2_ts$value)
+  )
+}
+
+summarise_pass_fail_ts <- function(ts_raw, class_col, value_col) {
+  ts_raw %>%
+    group_by(Year, SSP) %>%
+    summarise(
+      Avg_Pass = if (any(.data[[class_col]] == "PASS")) mean(.data[[value_col]][.data[[class_col]] == "PASS"], na.rm = TRUE) else NA_real_,
+      Min_Fail = if (any(.data[[class_col]] == "FAIL")) min(.data[[value_col]][.data[[class_col]] == "FAIL"], na.rm = TRUE) else NA_real_,
+      Max_Fail = if (any(.data[[class_col]] == "FAIL")) max(.data[[value_col]][.data[[class_col]] == "FAIL"], na.rm = TRUE) else NA_real_,
+      .groups = "drop"
+    ) %>%
+    group_by(SSP) %>%
+    mutate(Decadal_Avg = rollmean(Avg_Pass, k = 10, fill = NA, align = "right")) %>%
+    ungroup()
+}
+
+summarise_all_ts <- function(ts_raw, value_col) {
+  ts_raw %>%
+    group_by(Year, SSP) %>%
+    summarise(
+      Avg_All = mean(.data[[value_col]], na.rm = TRUE),
+      Min_All = min(.data[[value_col]], na.rm = TRUE),
+      Max_All = max(.data[[value_col]], na.rm = TRUE),
+      .groups = "drop"
+    ) %>%
+    group_by(SSP) %>%
+    mutate(Decadal_Avg = rollmean(Avg_All, k = 10, fill = NA, align = "right")) %>%
+    ungroup()
+}
+
+safe_tests <- function(df, value_col, class_col) {
+  tmp <- df %>%
+    select(all_of(c(value_col, class_col))) %>%
+    filter(!is.na(.data[[value_col]]), !is.na(.data[[class_col]]))
+  
+  if (nrow(tmp) == 0 || length(unique(tmp[[class_col]])) < 2) {
+    return(list(mw_p = NA_real_, kw_p = NA_real_, skipped = TRUE))
+  }
+  
+  list(
+    mw_p = wilcox.test(tmp[[value_col]] ~ tmp[[class_col]], exact = FALSE)$p.value,
+    kw_p = kruskal.test(tmp[[value_col]] ~ tmp[[class_col]])$p.value,
+    skipped = FALSE
+  )
+}
+
+#Runs from the calibration and thats it, no uncalibrated runs in this section
+
+calib_file <- file.path(results_dir, "analysis_df_calibration.rds")
+
+if (rerun_calibration || !file.exists(calib_file)) {
+  cat("\n--- Stage 1: Calibration-only Hector runs ---\n")
+  
+  endpoint_results <- list()
+  counter <- 1L
+  total_runs <- length(ssp_names) * nrow(hector_data)
+  
+  for (ssp in ssp_names) {
+    ini_path <- ssp_files[[ssp]]
+    
+    for (i in seq_len(nrow(hector_data))) {
+      cat(sprintf(
+        "Calibration run %s | Parameter set %d of %d | Overall progress: %d of %d\n",
+        ssp, i, nrow(hector_data), counter, total_runs
+      ))
+      
+      sim <- run_hector_one(ini_path, hector_data[i, , drop = FALSE], years_calib)
+      
+      temp_endpoint <- sim$temp %>% filter(Year == calib_year_temp)
+      co2_endpoint  <- sim$co2 %>% filter(Year == calib_year_co2)
+      
+      endpoint_results[[length(endpoint_results) + 1]] <- data.frame(
+        Run_ID = hector_data$Run_ID[i],
+        SSP = ssp,
+        Temp_calib_value = temp_endpoint$Temp,
+        CO2_calib_value = co2_endpoint$CO2,
+        stringsAsFactors = FALSE
+      )
+      
+      counter <- counter + 1L
+    }
+  }
+  
+  endpoint_results <- bind_rows(endpoint_results)
+  
+  analysis_df <- endpoint_results %>%
+    mutate(
+      `Pass calibration Temp` = pass_fail(Temp_calib_value, target_temp, temp_margin),
+      `Pass calibration CO2`  = pass_fail(CO2_calib_value, target_co2, co2_margin)
+    ) %>%
+    left_join(hector_data, by = "Run_ID")
+  
+  analysis_df$`Pass calibration Temp` <- factor(analysis_df$`Pass calibration Temp`, levels = c("PASS", "FAIL"))
+  analysis_df$`Pass calibration CO2`  <- factor(analysis_df$`Pass calibration CO2`, levels = c("PASS", "FAIL"))
+  
+  saveRDS(analysis_df, calib_file)
+} else {
+  cat("\n--- Loading saved calibration results ---\n")
+  analysis_df <- readRDS(calib_file)
+}
+
+cat("\n--- Historical Calibration Summary ---\n")
+cat("Temperature calibration pass/fail counts by SSP:\n")
+print(table(analysis_df$SSP, analysis_df$`Pass calibration Temp`))
+
+cat("\nCO2 calibration pass/fail counts by SSP:\n")
+print(table(analysis_df$SSP, analysis_df$`Pass calibration CO2`))
+
+#Runs which have passed the calibration only for this section
+
+temp_full_file  <- file.path(results_dir, "all_ts_temp_full_pass.rds")
+co2_full_file   <- file.path(results_dir, "all_ts_co2_full_pass.rds")
+temp_uncal_file <- file.path(results_dir, "all_ts_temp_full_all.rds")
+co2_uncal_file  <- file.path(results_dir, "all_ts_co2_full_all.rds")
+
+if (rerun_projections || !file.exists(temp_full_file) || !file.exists(co2_full_file) ||
+    !file.exists(temp_uncal_file) || !file.exists(co2_uncal_file)) {
+  
+  cat("\n--- Stage 2: Full Hector runs for projections ---\n")
+  
+  pass_union_ids <- analysis_df %>%
+    filter(`Pass calibration Temp` == "PASS" | `Pass calibration CO2` == "PASS") %>%
+    distinct(SSP, Run_ID)
+  
+  all_ts_temp_full <- list()
+  all_ts_co2_full  <- list()
+  
+  counter <- 1L
+  total_runs <- nrow(pass_union_ids)
+  
+  for (k in seq_len(nrow(pass_union_ids))) {
+    ssp <- pass_union_ids$SSP[k]
+    run_id <- pass_union_ids$Run_ID[k]
+    ini_path <- ssp_files[[ssp]]
+    param_row <- hector_data %>% filter(Run_ID == run_id)
+    
+    cat(sprintf(
+      "Projection run %s | Run_ID %d | Progress: %d of %d\n",
+      ssp, run_id, counter, total_runs
+    ))
+    
+    sim <- run_hector_one(ini_path, param_row, years_full)
+    
+    all_ts_temp_full[[length(all_ts_temp_full) + 1]] <- sim$temp %>%
+      mutate(SSP = ssp, Run_ID = run_id)
+    all_ts_co2_full[[length(all_ts_co2_full) + 1]] <- sim$co2 %>%
+      mutate(SSP = ssp, Run_ID = run_id)
+    
+    counter <- counter + 1L
+  }
+  
+  all_ts_temp_full <- bind_rows(all_ts_temp_full)
+  all_ts_co2_full  <- bind_rows(all_ts_co2_full)
+  
+  saveRDS(all_ts_temp_full, temp_uncal_file)
+  saveRDS(all_ts_co2_full,  co2_uncal_file)
+  
+  temp_with_flags <- all_ts_temp_full %>%
+    left_join(
+      analysis_df %>% select(Run_ID, SSP, `Pass calibration Temp`),
+      by = c("Run_ID", "SSP")
+    )
+  
+  co2_with_flags <- all_ts_co2_full %>%
+    left_join(
+      analysis_df %>% select(Run_ID, SSP, `Pass calibration CO2`),
+      by = c("Run_ID", "SSP")
+    )
+  
+  saveRDS(temp_with_flags, temp_full_file)
+  saveRDS(co2_with_flags,  co2_full_file)
+  
+} else {
+  cat("\n--- Loading saved full projection results ---\n")
+  temp_with_flags   <- readRDS(temp_full_file)
+  co2_with_flags    <- readRDS(co2_full_file)
+  all_ts_temp_full  <- readRDS(temp_uncal_file)
+  all_ts_co2_full   <- readRDS(co2_uncal_file)
+}
+
+#Run the summary statistics of the pass and fails for the CO2 and the temnperature
+
+ts_temp_summary <- summarise_pass_fail_ts(temp_with_flags, "Pass calibration Temp", "Temp")
+ts_co2_summary  <- summarise_pass_fail_ts(co2_with_flags, "Pass calibration CO2", "CO2")
+
+ts_temp_uncal <- summarise_all_ts(all_ts_temp_full, "Temp")
+ts_co2_uncal  <- summarise_all_ts(all_ts_co2_full, "CO2")
+
+temp_projection_change_all <- all_ts_temp_full %>%
+  group_by(SSP, Run_ID) %>%
+  summarise(
+    Baseline_Temp = mean(Temp[Year >= 1995 & Year <= 2005], na.rm = TRUE),
+    EndCentury_Temp = mean(Temp[Year >= 2091 & Year <= 2100], na.rm = TRUE),
+    Projected_Change = EndCentury_Temp - Baseline_Temp,
+    .groups = "drop"
+  )
+
+co2_projection_change_all <- all_ts_co2_full %>%
+  group_by(SSP, Run_ID) %>%
+  summarise(
+    Baseline_CO2 = mean(CO2[Year >= 1995 & Year <= 2005], na.rm = TRUE),
+    EndCentury_CO2 = mean(CO2[Year >= 2091 & Year <= 2100], na.rm = TRUE),
+    Projected_Change = EndCentury_CO2 - Baseline_CO2,
+    .groups = "drop"
+  )
+
+temp_pass_ids <- analysis_df %>%
+  filter(`Pass calibration Temp` == "PASS") %>%
+  select(SSP, Run_ID)
+
+co2_pass_ids <- analysis_df %>%
+  filter(`Pass calibration CO2` == "PASS") %>%
+  select(SSP, Run_ID)
+
+temp_projection_change_pass <- temp_projection_change_all %>%
+  inner_join(temp_pass_ids, by = c("SSP", "Run_ID"))
+
+co2_projection_change_pass <- co2_projection_change_all %>%
+  inner_join(co2_pass_ids, by = c("SSP", "Run_ID"))
+
+#Creation of the plots for the projections of each of the SSPs under the temperature and CO2 concentration projections
+
+cat("\n--- Generating Projection Figures ---\n")
+
+temp_pass_raw <- temp_with_flags %>%
+  filter(`Pass calibration Temp` == "PASS")
+
+co2_pass_raw <- co2_with_flags %>%
+  filter(`Pass calibration CO2` == "PASS")
+
+plot_ts_temp <- ggplot() +
+  geom_ribbon(
+    data = ts_temp_summary,
+    aes(x = Year, ymin = Min_Fail, ymax = Max_Fail, fill = SSP),
+    alpha = 0.15, color = NA, na.rm = TRUE
+  ) +
+  geom_line(
+    data = temp_pass_raw,
+    aes(x = Year, y = Temp, group = interaction(SSP, Run_ID), color = SSP),
+    alpha = 0.5, linewidth = 1
+  ) +
+  geom_line(
+    data = ts_temp_summary,
+    aes(x = Year, y = Decadal_Avg, color = SSP),
+    linewidth = 3, na.rm = TRUE
+  ) +
+  geom_line(
+    data = observed_temp,
+    aes(x = Year, y = Obs_Anomaly),
+    color = "black", linewidth = 1, linetype = "dashed"
+  ) +
+  geom_point(
+    data = observed_temp,
+    aes(x = Year, y = Obs_Anomaly),
+    color = "black", size = 1.4
+  ) +
+  scale_fill_manual(values = ssp_palette) +
+  scale_color_manual(values = ssp_palette) +
+  scale_x_continuous(breaks = seq(1960, 2100, by = 10)) +
+  labs(
+    title = "Calibrated global temperature (°C), 1959-2100",
+    subtitle = "Observed trend in black, calibrated runs for each SSP and 10-year average",
+    x = "Year",
+    y = expression(bold("Global temperature (" * degree * "C)")),
+    color = "Pathway",
+    fill = "Pathway"
+  ) +
+  theme_main +
+  theme(legend.position = "right")
+print(plot_ts_temp)
+
+plot_ts_temp_uncal <- ggplot(ts_temp_uncal, aes(x = Year, fill = SSP, color = SSP)) +
+  geom_ribbon(
+    aes(ymin = Min_All, ymax = Max_All),
+    alpha = 0.18, color = NA, na.rm = TRUE
+  ) +
+  geom_line(aes(y = Decadal_Avg), linewidth = 3, na.rm = TRUE) +
+  geom_line(
+    data = observed_temp,
+    aes(x = Year, y = Obs_Anomaly),
+    color = "black", linewidth = 1, linetype = "dashed",
+    inherit.aes = FALSE
+  ) +
+  geom_point(
+    data = observed_temp,
+    aes(x = Year, y = Obs_Anomaly),
+    color = "black", size = 1.4,
+    inherit.aes = FALSE
+  ) +
+  scale_fill_manual(values = ssp_palette) +
+  scale_color_manual(values = ssp_palette) +
+  scale_x_continuous(breaks = seq(1960, 2100, by = 10)) +
+  labs(
+    title = "Uncalibrated global temperature (°C), 1959-2100",
+    subtitle = "Observed trend in black, uncalibrated runs for each SSP and 10-year average",
+    x = "Year",
+    y = expression(bold("Global temperature (" * degree * "C)")),
+    color = "Pathway",
+    fill = "Pathway"
+  ) +
+  theme_uncal +
+  theme(legend.position = "right")
+print(plot_ts_temp_uncal)
+
+plot_ssp_box_temp <- ggplot(temp_projection_change_pass, aes(x = SSP, y = Projected_Change, fill = SSP)) +
+  stat_boxplot(geom = "errorbar", width = 0.2) +
+  geom_boxplot(alpha = 0.85, color = "black", outlier.size = 1.3) +
+  scale_fill_manual(values = ssp_palette) +
+  labs(
+    title = "Calibrated projected temperature (°C) change for each SSP",
+    x = NULL,
+    y = expression(bold("Projected Temperature Change (" * degree * "C)"))
+  ) +
+  theme_main +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(color = "black", face = "bold", size = 20, angle = 45, hjust = 1)
+  )
+print(plot_ssp_box_temp)
+
+plot_ssp_box_temp_uncal <- ggplot(temp_projection_change_all, aes(x = SSP, y = Projected_Change, fill = SSP)) +
+  stat_boxplot(geom = "errorbar", width = 0.2) +
+  geom_boxplot(alpha = 0.85, color = "black", outlier.size = 1.3) +
+  scale_fill_manual(values = ssp_palette) +
+  labs(
+    title = "Uncalibrated projected temperature (°C) change for each SSP",
+    x = NULL,
+    y = expression(bold("Projected Temperature Change (" * degree * "C)"))
+  ) +
+  theme_uncal +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(color = "black", face = "bold", size = 20, angle = 45, hjust = 1)
+  )
+print(plot_ssp_box_temp_uncal)
+
+plot_ts_co2 <- ggplot() +
+  geom_ribbon(
+    data = ts_co2_summary,
+    aes(x = Year, ymin = Min_Fail, ymax = Max_Fail, fill = SSP),
+    alpha = 0.15, color = NA, na.rm = TRUE
+  ) +
+  geom_line(
+    data = co2_pass_raw,
+    aes(x = Year, y = CO2, group = interaction(SSP, Run_ID), color = SSP),
+    alpha = 0.5, linewidth = 1
+  ) +
+  geom_line(
+    data = ts_co2_summary,
+    aes(x = Year, y = Decadal_Avg, color = SSP),
+    linewidth = 3, na.rm = TRUE
+  ) +
+  geom_line(
+    data = observed_co2,
+    aes(x = Year, y = Obs_CO2),
+    color = "black", linewidth = 1, linetype = "dashed"
+  ) +
+  geom_point(
+    data = observed_co2,
+    aes(x = Year, y = Obs_CO2),
+    color = "black", size = 1.4
+  ) +
+  scale_fill_manual(values = ssp_palette) +
+  scale_color_manual(values = ssp_palette) +
+  scale_x_continuous(breaks = seq(1960, 2100, by = 10)) +
+  labs(
+    title = expression("Calibrated global CO"[2] * " concentration (ppm), 1959-2100"),
+    subtitle = "Observed trend in black, calibrated runs for each SSP and 10-year average",
+    x = "Year",
+    y = expression(bold("Atmospheric CO"[2] * " Concentration (ppm)")),
+    color = "Pathway",
+    fill = "Pathway"
+  ) +
+  theme_main +
+  theme(legend.position = "right")
+print(plot_ts_co2)
+
+plot_ts_co2_uncal <- ggplot(ts_co2_uncal, aes(x = Year, fill = SSP, color = SSP)) +
+  geom_ribbon(
+    aes(ymin = Min_All, ymax = Max_All),
+    alpha = 0.18, color = NA, na.rm = TRUE
+  ) +
+  geom_line(aes(y = Decadal_Avg), linewidth = 3, na.rm = TRUE) +
+  geom_line(
+    data = observed_co2,
+    aes(x = Year, y = Obs_CO2),
+    color = "black", linewidth = 1, linetype = "dashed",
+    inherit.aes = FALSE
+  ) +
+  geom_point(
+    data = observed_co2,
+    aes(x = Year, y = Obs_CO2),
+    color = "black", size = 1.4,
+    inherit.aes = FALSE
+  ) +
+  scale_fill_manual(values = ssp_palette) +
+  scale_color_manual(values = ssp_palette) +
+  scale_x_continuous(breaks = seq(1960, 2100, by = 10)) +
+  labs(
+    title = expression("Uncalibrated global CO"[2] * " concentration (ppm), 1959-2100"),
+    subtitle = "Observed trend in black, uncalibrated runs for each SSP and 10-year average",
+    x = "Year",
+    y = expression(bold("Atmospheric CO"[2] * " Concentration (ppm)")),
+    color = "Pathway",
+    fill = "Pathway"
+  ) +
+  theme_uncal +
+  theme(legend.position = "right")
+print(plot_ts_co2_uncal)
+
+plot_ssp_box_co2 <- ggplot(co2_projection_change_pass, aes(x = SSP, y = Projected_Change, fill = SSP)) +
+  stat_boxplot(geom = "errorbar", width = 0.2) +
+  geom_boxplot(alpha = 0.85, color = "black", outlier.size = 1.3) +
+  scale_fill_manual(values = ssp_palette) +
+  labs(
+    title = expression("Calibrated projected CO"[2] * " (ppm) change for each SSP"),
+    x = NULL,
+    y = expression(bold("Projected Atmospheric CO"[2] * " Change (ppm)"))
+  ) +
+  theme_main +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(color = "black", face = "bold", size = 20, angle = 45, hjust = 1)
+  )
+print(plot_ssp_box_co2)
+
+plot_ssp_box_co2_uncal <- ggplot(co2_projection_change_all, aes(x = SSP, y = Projected_Change, fill = SSP)) +
+  stat_boxplot(geom = "errorbar", width = 0.2) +
+  geom_boxplot(alpha = 0.85, color = "black", outlier.size = 1.3) +
+  scale_fill_manual(values = ssp_palette) +
+  labs(
+    title = expression("Uncalibrated projected CO"[2] * " (ppm) change for each SSP"),
+    x = NULL,
+    y = expression(bold("Projected Atmospheric CO"[2] * " Change (ppm)"))
+  ) +
+  theme_uncal +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(color = "black", face = "bold", size = 20, angle = 45, hjust = 1)
+  )
+print(plot_ssp_box_co2_uncal)
+
+#Tests for the results of the calibration which have passed and which have not
+
+cat("\n--- Parameter Sensitivity Tests (Temperature) ---\n")
+for (param in analysis_params) {
+  out <- safe_tests(analysis_df, param, "Pass calibration Temp")
+  cat("Evaluating parameter:", param, "\n")
+  if (isTRUE(out$skipped)) {
+    cat("  -> Skipped: Insufficient data variance (all runs passed or failed).\n")
+  } else {
+    cat("  -> Mann-Whitney U p-value:", signif(out$mw_p, 4), "\n")
+    cat("  -> Kruskal-Wallis p-value:", signif(out$kw_p, 4), "\n")
+  }
+}
+
+cat("\n--- Parameter Sensitivity Tests (CO2) ---\n")
+for (param in analysis_params) {
+  out <- safe_tests(analysis_df, param, "Pass calibration CO2")
+  cat("Evaluating parameter:", param, "\n")
+  if (isTRUE(out$skipped)) {
+    cat("  -> Skipped: Insufficient data variance (all runs passed or failed).\n")
+  } else {
+    cat("  -> Mann-Whitney U p-value:", signif(out$mw_p, 4), "\n")
+    cat("  -> Kruskal-Wallis p-value:", signif(out$kw_p, 4), "\n")
+  }
+}
+
+#Perform the normality tests and then regression under each of the SSPs
+
+cat("\n--- Statistical Normality Tests (Shapiro-Wilk) ---\n")
+shapiro_result <- shapiro.test(analysis_df$Temp_calib_value)
+cat("Shapiro-Wilk p-value:", signif(shapiro_result$p.value, 4), "\n")
+if (shapiro_result$p.value < 0.05) {
+  cat("Result: The distribution of temperature changes deviates from normality.\n")
+} else {
+  cat("Result: The distribution of temperature changes is consistent with a normal distribution.\n")
+}
+
+cat("\n--- Multiple Linear Regression Analysis: Temperature ---\n")
+regression_model_temp <- lm(
+  Temp_calib_value ~
+    `CO2 fertilisation` +
+    `Equilibrium Climate sensitivity` +
+    `Temperature sensitivity` +
+    `Aerosol forcing scaling factor` +
+    `Ocean heat diffusivity` +
+    `Volcanic forcing scaling factor`,
+  data = analysis_df
+)
+print(summary(regression_model_temp))
+
+cat("\n--- Polynomial Regression Analysis: CO2 ---\n")
+regression_model_co2 <- lm(
+  CO2_calib_value ~
+    poly(`CO2 fertilisation`, 2, raw = TRUE) +
+    poly(`Equilibrium Climate sensitivity`, 2, raw = TRUE) +
+    poly(`Temperature sensitivity`, 2, raw = TRUE) +
+    poly(`Aerosol forcing scaling factor`, 2, raw = TRUE) +
+    poly(`Ocean heat diffusivity`, 2, raw = TRUE) +
+    poly(`Volcanic forcing scaling factor`, 2, raw = TRUE),
+  data = analysis_df
+)
+print(summary(regression_model_co2))
+
+#Display the diagnostic plots for the assumptions of the models correctness
+
+cat("\n--- Generating Observed vs Modelled diagnostic plots ---\n")
+
+obs_mod_temp <- data.frame(
+  Observed = analysis_df$Temp_calib_value,
+  Modelled = predict(regression_model_temp)
+)
+
+temp_rmse <- sqrt(mean((obs_mod_temp$Observed - obs_mod_temp$Modelled)^2, na.rm = TRUE))
+plot_reg_temp <- lm(Modelled ~ Observed, data = obs_mod_temp)
+
+temp_band <- data.frame(
+  Observed = seq(
+    min(obs_mod_temp$Observed, na.rm = TRUE),
+    max(obs_mod_temp$Observed, na.rm = TRUE),
+    length.out = 200
+  )
+)
+temp_band$Fit   <- predict(plot_reg_temp, newdata = temp_band)
+temp_band$Lower <- temp_band$Fit - temp_rmse
+temp_band$Upper <- temp_band$Fit + temp_rmse
+
+plot_obs_mod_temp <- ggplot(obs_mod_temp, aes(x = Observed, y = Modelled)) +
+  geom_ribbon(
+    data = temp_band,
+    aes(x = Observed, ymin = Lower, ymax = Upper),
+    inherit.aes = FALSE, fill = "mistyrose", alpha = 0.45
+  ) +
+  geom_line(
+    data = temp_band,
+    aes(x = Observed, y = Fit),
+    inherit.aes = FALSE, color = "darkred", linewidth = 1
+  ) +
+  geom_point(size = 2, alpha = 0.7, color = "black") +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey40", linewidth = 0.8) +
+  annotate(
+    "text",
+    x = min(obs_mod_temp$Observed, na.rm = TRUE),
+    y = max(obs_mod_temp$Modelled, na.rm = TRUE),
+    label = paste0(
+      "R² = ", round(summary(regression_model_temp)$r.squared, 3),
+      "\nRMSE = ", round(temp_rmse, 3)
+    ),
+    hjust = 0, vjust = 1, size = 8, fontface = "bold", color = "black"
+  ) +
+  labs(
+    title = "Observed vs Modelled Temperature Change",
+    x = expression(bold("Observed Temperature Change (" * degree * "C)")),
+    y = expression(bold("Modelled Temperature Change (" * degree * "C)"))
+  ) +
+  theme_main
+print(plot_obs_mod_temp)
+
+obs_mod_co2 <- data.frame(
+  Observed = analysis_df$CO2_calib_value,
+  Modelled = predict(regression_model_co2)
+)
+
+co2_rmse <- sqrt(mean((obs_mod_co2$Observed - obs_mod_co2$Modelled)^2, na.rm = TRUE))
+plot_reg_co2 <- lm(Modelled ~ Observed, data = obs_mod_co2)
+
+co2_band <- data.frame(
+  Observed = seq(
+    min(obs_mod_co2$Observed, na.rm = TRUE),
+    max(obs_mod_co2$Observed, na.rm = TRUE),
+    length.out = 200
+  )
+)
+co2_band$Fit   <- predict(plot_reg_co2, newdata = co2_band)
+co2_band$Lower <- co2_band$Fit - co2_rmse
+co2_band$Upper <- co2_band$Fit + co2_rmse
+
+plot_obs_mod_co2 <- ggplot(obs_mod_co2, aes(x = Observed, y = Modelled)) +
+  geom_ribbon(
+    data = co2_band,
+    aes(x = Observed, ymin = Lower, ymax = Upper),
+    inherit.aes = FALSE, fill = "honeydew", alpha = 0.5
+  ) +
+  geom_line(
+    data = co2_band,
+    aes(x = Observed, y = Fit),
+    inherit.aes = FALSE, color = "darkgreen", linewidth = 1
+  ) +
+  geom_point(size = 2, alpha = 0.7, color = "black") +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey40", linewidth = 0.8) +
+  annotate(
+    "text",
+    x = min(obs_mod_co2$Observed, na.rm = TRUE),
+    y = max(obs_mod_co2$Modelled, na.rm = TRUE),
+    label = paste0(
+      "R² = ", round(summary(regression_model_co2)$r.squared, 3),
+      "\nRMSE = ", round(co2_rmse, 3)
+    ),
+    hjust = 0, vjust = 1, size = 8, fontface = "bold", color = "black"
+  ) +
+  labs(
+    title = expression(bold("Observed vs Polynomial Modelled Atmospheric CO"[2])),
+    x = expression(bold("Observed CO"[2] * " Concentration (ppm)")),
+    y = expression(bold("Modelled CO"[2] * " Concentration (ppm)"))
+  ) +
+  theme_main
+print(plot_obs_mod_co2)
+
+#Porovide the model trends and results
+
+cat("\n--- Time Series Trend Analysis: Temperature ---\n")
+temp_trend_results <- all_ts_temp_full %>%
+  group_by(SSP, Run_ID) %>%
+  summarise(Temp_trend_per_year = coef(lm(Temp ~ Year))[2], .groups = "drop")
+
+temp_trend_summary <- temp_trend_results %>%
+  group_by(SSP) %>%
+  summarise(
+    Mean_trend = mean(Temp_trend_per_year, na.rm = TRUE),
+    SD_trend = sd(Temp_trend_per_year, na.rm = TRUE),
+    Min_trend = min(Temp_trend_per_year, na.rm = TRUE),
+    Max_trend = max(Temp_trend_per_year, na.rm = TRUE),
+    .groups = "drop"
+  )
+print(temp_trend_summary)
+
+cat("\n--- Time Series Trend Analysis: CO2 ---\n")
+co2_trend_results <- all_ts_co2_full %>%
+  group_by(SSP, Run_ID) %>%
+  summarise(CO2_trend_per_year = coef(lm(CO2 ~ Year))[2], .groups = "drop")
+
+co2_trend_summary <- co2_trend_results %>%
+  group_by(SSP) %>%
+  summarise(
+    Mean_trend = mean(CO2_trend_per_year, na.rm = TRUE),
+    SD_trend = sd(CO2_trend_per_year, na.rm = TRUE),
+    Min_trend = min(CO2_trend_per_year, na.rm = TRUE),
+    Max_trend = max(CO2_trend_per_year, na.rm = TRUE),
+    .groups = "drop"
+  )
+print(co2_trend_summary)
+
+
+#Final summary of the projected runs which have passed and failed within the console
+
+cat("--- Final Analysis Summary ---\n")
+cat("Calibration Retention:\n")
+cat("   Temperature PASS count:    ", sum(analysis_df$`Pass calibration Temp` == "PASS", na.rm = TRUE), "\n")
+cat("   Temperature FAIL count:    ", sum(analysis_df$`Pass calibration Temp` == "FAIL", na.rm = TRUE), "\n")
+cat("   CO2 PASS count:            ", sum(analysis_df$`Pass calibration CO2` == "PASS", na.rm = TRUE), "\n")
+cat("   CO2 FAIL count:            ", sum(analysis_df$`Pass calibration CO2` == "FAIL", na.rm = TRUE), "\n\n")
+
+cat("Regression Metrics (R-squared):\n")
+cat("   Temperature Model:         ", round(summary(regression_model_temp)$r.squared, 4), "\n")
+cat("   CO2 Model:                 ", round(summary(regression_model_co2)$r.squared, 4), "\n\n")
+
+cat("Residual Errors (RMSE):\n")
+cat("   Temperature RMSE:          ", round(temp_rmse, 4), "\n")
+cat("   CO2 RMSE:                  ", round(co2_rmse, 4), "\n")
+cat("Analysis complete.\n")
+
+summary(hector_data %>% select(all_of(analysis_params)))
